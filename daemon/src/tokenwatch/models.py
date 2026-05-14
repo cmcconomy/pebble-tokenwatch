@@ -19,6 +19,14 @@ class LimitSource(StrEnum):
 
 
 class UsageSnapshot(BaseModel):
+    """A point-in-time usage reading for one provider.
+
+    When no window is currently active (e.g. last turn was >5h ago),
+    `window_start == window_end` and `tokens_used == 0`. Consumers should
+    render this as an "idle / awaiting next turn" state rather than a 0%
+    progress bar inside a real window.
+    """
+
     provider_id: str
     display_name: str
     window_kind: WindowKind

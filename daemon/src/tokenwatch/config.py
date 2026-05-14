@@ -34,6 +34,10 @@ class ProvidersConfig(BaseModel):
 
 
 class AlertsConfig(BaseModel):
+    """Alert thresholds. Read by the phone companion via the /usage poll
+    response shape decisions; the daemon itself does not fire alerts in v1
+    (alert logic lives in PebbleKit JS — see design spec §9)."""
+
     thresholds_pct: list[int] = Field(default_factory=lambda: [50, 80, 95])
     burn_rate_spike_multiplier: float = 2.0
 
