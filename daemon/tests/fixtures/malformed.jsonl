@@ -1,0 +1,4 @@
+not json at all
+{"type":"assistant"}
+{"type":"assistant","timestamp":"2026-05-14T16:12:24.082Z"}
+{"type":"assistant","timestamp":"2026-05-14T16:12:24.082Z","sessionId":"sess-A","message":{"model":"m","usage":{"input_tokens":"bad"}}}

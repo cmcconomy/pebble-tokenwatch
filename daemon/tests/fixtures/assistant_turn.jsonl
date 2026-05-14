@@ -1,0 +1,4 @@
+{"type":"assistant","timestamp":"2026-05-14T16:12:24.082Z","sessionId":"sess-A","message":{"model":"claude-opus-4-7","usage":{"input_tokens":6,"output_tokens":71,"cache_creation_input_tokens":10995,"cache_read_input_tokens":15177}}}
+{"type":"user","timestamp":"2026-05-14T16:12:23.000Z","sessionId":"sess-A","message":{"content":"hi"}}
+{"type":"assistant","timestamp":"2026-05-14T16:13:00.000Z","sessionId":"sess-A","message":{"model":"claude-opus-4-7","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"assistant","timestamp":"2026-05-14T16:14:00.000Z","sessionId":"sess-A","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100,"output_tokens":50}}}
