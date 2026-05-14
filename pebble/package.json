@@ -1,0 +1,38 @@
+{
+  "name": "tokenwatch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pebble watch app for live Claude Code usage.",
+  "author": "Craig McConomy",
+  "license": "Unlicense",
+  "scripts": {
+    "test": "jest"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  },
+  "keywords": ["pebble-app"],
+  "pebble": {
+    "displayName": "tokenwatch",
+    "uuid": "8c7a8d3a-1f9b-4e22-92f0-aab90d3b0011",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["aplite", "basalt", "chalk", "diorite", "emery"],
+    "watchapp": { "watchface": false },
+    "messageKeys": [
+      "PROVIDER_ID",
+      "DISPLAY_NAME",
+      "PCT",
+      "TOKENS_USED",
+      "TOKENS_LIMIT",
+      "RESET_IN_SEC",
+      "BURN_RATE",
+      "TREND",
+      "ALERT_LEVEL",
+      "LIMIT_SOURCE",
+      "BANNER"
+    ],
+    "resources": { "media": [] },
+    "capabilities": ["configurable"]
+  }
+}
