@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>com.tokenwatch.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>__UV_BIN__</string>
+      <string>run</string>
+      <string>--project</string>
+      <string>__DAEMON_DIR__</string>
+      <string>python</string>
+      <string>-m</string>
+      <string>tokenwatch</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/tokenwatch.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/tokenwatch.err.log</string>
+  </dict>
+</plist>
