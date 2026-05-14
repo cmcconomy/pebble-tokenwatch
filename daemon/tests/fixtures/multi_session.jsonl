@@ -1,0 +1,3 @@
+{"type":"assistant","timestamp":"2026-05-14T08:00:00Z","sessionId":"a","message":{"model":"m","usage":{"input_tokens":1000,"output_tokens":500}}}
+{"type":"assistant","timestamp":"2026-05-14T08:10:00Z","sessionId":"a","message":{"model":"m","usage":{"input_tokens":2000,"output_tokens":1000}}}
+{"type":"assistant","timestamp":"2026-05-14T14:00:00Z","sessionId":"b","message":{"model":"m","usage":{"input_tokens":3000,"output_tokens":1500}}}
