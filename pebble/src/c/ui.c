@@ -53,9 +53,11 @@ static TextLayer *make_row(Layer *root, GRect bounds, RowSpec spec) {
   text_layer_set_font(t, fonts_get_system_font(spec.font));
   text_layer_set_text_alignment(t, GTextAlignmentCenter);
   text_layer_set_background_color(t, GColorClear);
-#ifdef PBL_COLOR
+  // GColorWhite resolves to the only non-background color on monochrome
+  // hardware (e.g. flint), and to white on color hardware. MUST be set
+  // unconditionally — without it the default is GColorBlack, which on
+  // our black window background renders as an invisible black-on-black.
   text_layer_set_text_color(t, GColorWhite);
-#endif
   layer_add_child(root, text_layer_get_layer(t));
   return t;
 }
