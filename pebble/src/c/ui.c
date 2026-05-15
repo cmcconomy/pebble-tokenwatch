@@ -71,6 +71,20 @@ static void format_tokens(char *out, size_t cap, uint32_t v) {
   }
 }
 
+// Compact integer form: rounds to nearest k or M. Used for graph y-max
+// readouts where every pixel of width counts.
+static void format_tokens_int(char *out, size_t cap, uint32_t v) {
+  if (v >= 1000000) {
+    uint32_t r = (v + 500000) / 1000000;
+    snprintf(out, cap, "%luM", (unsigned long)r);
+  } else if (v >= 1000) {
+    uint32_t r = (v + 500) / 1000;
+    snprintf(out, cap, "%luk", (unsigned long)r);
+  } else {
+    snprintf(out, cap, "%lu", (unsigned long)v);
+  }
+}
+
 static GColor pct_color(uint8_t pct) {
 #ifdef PBL_COLOR
   if (pct == 255) return GColorWhite;
@@ -263,19 +277,23 @@ UiHandle *ui_create(Window *window) {
   h->l_banner = make_text_row(root, b, ROW_BANNER, 0, b.size.w);
 
   // Below-the-fold layout in graphs view:
-  //   [label][ymax value][----- graph -----]
+  //   [label][----- graph -----][ymax value]
   // Top row: TOTAL (cumulative). Bottom row: NOW (burn rate).
+  // Graphs view reclaims the banner's footer space, so graphs_bot extends
+  // to the bottom edge (98%). Each graph row is ~22% of the screen height,
+  // big enough for the original 13x40 TOTAL label to render without crop.
   int graphs_top = b.origin.y + pct_of(b.size.h, 52);
-  int graphs_bot = b.origin.y + pct_of(b.size.h, 85);
+  int graphs_bot = b.origin.y + pct_of(b.size.h, 98);
   int graphs_h   = graphs_bot - graphs_top;
   int graph_h    = (graphs_h - 4) / 2;
-  const int LEFT_PAD = 2;
-  const int LABEL_W  = 16;
-  const int YMAX_W   = 32;
+  const int LEFT_PAD  = 2;
+  const int RIGHT_PAD = 2;
+  const int LABEL_W   = 15;
+  const int YMAX_W    = 28;
   int label_x = b.origin.x + LEFT_PAD;
-  int ymax_x  = label_x + LABEL_W;
-  int graph_x = ymax_x + YMAX_W + 2;
-  int graph_w = b.size.w - graph_x - 4;
+  int graph_x = label_x + LABEL_W + 2;
+  int ymax_x  = b.origin.x + b.size.w - RIGHT_PAD - YMAX_W;
+  int graph_w = ymax_x - graph_x - 2;
   int top_y    = graphs_top;
   int bottom_y = graphs_top + graph_h + 4;
 
@@ -297,7 +315,7 @@ UiHandle *ui_create(Window *window) {
       GRect(label_x, top_y, LABEL_W, graph_h));
   bitmap_layer_set_background_color(h->l_cum_label, GColorClear);
   bitmap_layer_set_compositing_mode(h->l_cum_label, GCompOpSet);
-  bitmap_layer_set_alignment(h->l_cum_label, GAlignCenter);
+  bitmap_layer_set_alignment(h->l_cum_label, GAlignBottom);
   bitmap_layer_set_bitmap(h->l_cum_label, h->bmp_total);
   layer_add_child(root, bitmap_layer_get_layer(h->l_cum_label));
 
@@ -305,7 +323,7 @@ UiHandle *ui_create(Window *window) {
       GRect(label_x, bottom_y, LABEL_W, graph_h));
   bitmap_layer_set_background_color(h->l_burn_label, GColorClear);
   bitmap_layer_set_compositing_mode(h->l_burn_label, GCompOpSet);
-  bitmap_layer_set_alignment(h->l_burn_label, GAlignCenter);
+  bitmap_layer_set_alignment(h->l_burn_label, GAlignBottom);
   bitmap_layer_set_bitmap(h->l_burn_label, h->bmp_now);
   layer_add_child(root, bitmap_layer_get_layer(h->l_burn_label));
 
@@ -328,10 +346,11 @@ UiHandle *ui_create(Window *window) {
   text_layer_set_text_color(h->l_burn_max, GColorWhite);
   layer_add_child(root, text_layer_get_layer(h->l_burn_max));
 
-  // Default view is the graphs dashboard — hide the text rows.
-  layer_set_hidden(text_layer_get_layer(h->l_used),  true);
-  layer_set_hidden(text_layer_get_layer(h->l_reset), true);
-  layer_set_hidden(text_layer_get_layer(h->l_burn),  true);
+  // Default view is the graphs dashboard — hide everything text-pane-only.
+  layer_set_hidden(text_layer_get_layer(h->l_used),   true);
+  layer_set_hidden(text_layer_get_layer(h->l_reset),  true);
+  layer_set_hidden(text_layer_get_layer(h->l_burn),   true);
+  layer_set_hidden(text_layer_get_layer(h->l_banner), true);
   h->view = VIEW_GRAPHS;
 
   // Load the fallback icon so something shows before the first message lands.
@@ -346,6 +365,8 @@ void ui_set_view(UiHandle *h, ViewMode v) {
   layer_set_hidden(text_layer_get_layer(h->l_used),   text_hidden);
   layer_set_hidden(text_layer_get_layer(h->l_reset),  text_hidden);
   layer_set_hidden(text_layer_get_layer(h->l_burn),   text_hidden);
+  // Banner only shows in the text pane; in graphs view it'd cover a graph row.
+  layer_set_hidden(text_layer_get_layer(h->l_banner), text_hidden);
   layer_set_hidden(h->l_burn_graph,                        graphs_hidden);
   layer_set_hidden(h->l_cumulative_graph,                  graphs_hidden);
   layer_set_hidden(bitmap_layer_get_layer(h->l_burn_label), graphs_hidden);
@@ -420,7 +441,7 @@ void ui_update_clock(UiHandle *h, struct tm *t) {
     strftime(timepart, sizeof(timepart), "%l:%M%p", t);
   }
   strftime(datepart, sizeof(datepart), "%b %e", t);
-  snprintf(buf_clock, sizeof(buf_clock), "%s  %s  B%u",
+  snprintf(buf_clock, sizeof(buf_clock), "%s  %s  B.%u",
            timepart, datepart, (unsigned)s_battery_pct);
   text_layer_set_text(h->l_clock, buf_clock);
 }
@@ -506,18 +527,18 @@ void ui_render(UiHandle *h, const UsageModel *m) {
     uint32_t v = history_at(i).burn_rate;
     if (v > burn_peak) burn_peak = v;
   }
-  format_tokens(buf_burn_max, sizeof(buf_burn_max), burn_peak);
+  format_tokens_int(buf_burn_max, sizeof(buf_burn_max), burn_peak);
   text_layer_set_text(h->l_burn_max, buf_burn_max);
 
   if (s_cum_ymax > 0) {
-    format_tokens(buf_cum_max, sizeof(buf_cum_max), s_cum_ymax);
+    format_tokens_int(buf_cum_max, sizeof(buf_cum_max), s_cum_ymax);
   } else {
     uint32_t cum_peak = 0;
     for (int i = 0; i < s_history_count; i++) {
       uint32_t v = history_at(i).tokens_used;
       if (v > cum_peak) cum_peak = v;
     }
-    format_tokens(buf_cum_max, sizeof(buf_cum_max), cum_peak);
+    format_tokens_int(buf_cum_max, sizeof(buf_cum_max), cum_peak);
   }
   text_layer_set_text(h->l_cum_max, buf_cum_max);
 
