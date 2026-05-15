@@ -30,6 +30,7 @@ This is a **modern Pebble project (2024–2026 Core Devices era)**, not the orig
 | Forum | https://forum.repebble.com |
 | Developer blog | https://repebble.com/blog |
 | Reference watchface skill | https://github.com/coredevices/pebble-watchface-agent-skill |
+| Canonical GitHub org | https://github.com/coredevices (not `pebble-dev` or `pebble`) |
 
 ## Hardware ↔ platform string mapping (canonical)
 
@@ -101,6 +102,20 @@ Then from the dev machine:
 3. **`TOKENWATCH_SERVER__BIND` (or any nested env var) silently ignored by the daemon.** `load_config()` uses `Config.model_validate(file_data)` which bypasses pydantic-settings env loading. Only `TOKENWATCH_BEARER_TOKEN` and `TOKENWATCH_CONFIG` are manually wired. For LAN access, write a TOML file and pass `TOKENWATCH_CONFIG=/path/to/file.toml`.
 4. **Wi-Fi client isolation kills `pebble install --phone`.** Symptom: ARP entry stays `(incomplete)`, all TCP probes time out. Fix: disable AP/client isolation in the router admin, or use `--cloudpebble`/AirDrop instead.
 5. **ICMP is not a reachability test for phones.** iOS firewall drops ICMP by default; many Android ROMs do too. Use a TCP probe (`nc -zv <ip> 80`) or check the ARP table (`arp -n <ip>` — `incomplete` means layer-2 isolation).
+
+## Layout & screen-size practice
+
+- **Always** use `layer_get_unobstructed_bounds(window_layer)` rather than `layer_get_bounds()` — the former shrinks when the system shows Quick View / a notification overlay, and is the canonical recommendation in [Building for Every Pebble](https://developer.repebble.com/guides/best-practices/building-for-every-pebble/).
+- **Never hardcode Y-coordinates.** Pebble screens range from 144×168 (aplite) to 260×260 (gabbro). Derive layout proportionally from the bounds you just fetched, or use `PBL_DISPLAY_HEIGHT`/`PBL_DISPLAY_WIDTH` compile-time constants. Hardcoded coordinates that "work on basalt" break on flint and gabbro.
+- For shape-aware code, prefer `PBL_IF_RECT_ELSE()` / `PBL_IF_ROUND_ELSE()` macros over `#if defined(PBL_ROUND)` blocks where possible.
+- For color-aware code, prefer `PBL_IF_COLOR_ELSE()` over `#ifdef PBL_COLOR` blocks.
+
+## Modern SDK features worth using
+
+- **AppGlance** (`app_glance_reload`, `app_glance_add_slice`): the launcher quick-info slot. Highest-value modern feature for any data-monitoring app. Watch C calls the API; the value comes from a snapshot the phone sends.
+- **Unobstructed Area service** (`unobstructed_area_service_subscribe`): callbacks when the system overlay slides in/out. Only needed if you animate during the transition.
+- **Exit reason** (`exit_reason_set`): lets the launcher show why an app exited.
+- **Alloy (Moddable XS)**: JavaScript-only path for the watch itself. Out of dev-preview April 2026 but still has C-API gaps. Don't migrate existing C apps just for this.
 
 ## Heuristics for Claude in this project
 
