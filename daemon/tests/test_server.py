@@ -4,7 +4,6 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from tokenwatch.config import (
-    AlertsConfig,
     ClaudeCodeProviderConfig,
     Config,
     ProvidersConfig,
@@ -23,7 +22,6 @@ def _config_for(claude_dir: Path, token: str = "test-token") -> Config:
                 plan_tier_override_tokens=0,
             )
         ),
-        alerts=AlertsConfig(),
     )
 
 

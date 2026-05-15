@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from tokenwatch.models import LimitSource, OverrideRequest, UsageSnapshot, WindowKind
+from tokenwatch.models import OverrideRequest, UsageSnapshot, WindowKind
 
 from .limits import resolve_limit
 from .scanner import scan_directory

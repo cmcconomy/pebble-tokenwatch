@@ -10,7 +10,6 @@ def test_load_default_when_file_missing(tmp_path: Path, monkeypatch):
     assert cfg.server.port == 8787
     assert cfg.server.bearer_token  # auto-generated, non-empty
     assert cfg.providers.claude_code.enabled is True
-    assert cfg.alerts.thresholds_pct == [50, 80, 95]
 
 
 def test_load_from_toml(tmp_path: Path, monkeypatch):
@@ -26,10 +25,6 @@ bearer_token = "secret123"
 enabled = false
 claude_dir = "/tmp/fake-claude"
 plan_tier_override_tokens = 200000
-
-[alerts]
-thresholds_pct = [25, 50, 75]
-burn_rate_spike_multiplier = 3.0
 """
     )
     monkeypatch.setenv("TOKENWATCH_CONFIG", str(cfg_path))
@@ -40,8 +35,6 @@ burn_rate_spike_multiplier = 3.0
     assert cfg.providers.claude_code.enabled is False
     assert cfg.providers.claude_code.claude_dir == Path("/tmp/fake-claude")
     assert cfg.providers.claude_code.plan_tier_override_tokens == 200_000
-    assert cfg.alerts.thresholds_pct == [25, 50, 75]
-    assert cfg.alerts.burn_rate_spike_multiplier == 3.0
 
 
 def test_env_var_overrides_token(tmp_path: Path, monkeypatch):

@@ -23,11 +23,7 @@ static char s_glance_subtitle[64];
 
 static void glance_reload_callback(AppGlanceReloadSession *session,
                                    size_t limit, void *context) {
-  APP_LOG(APP_LOG_LEVEL_INFO, "glance callback fired (limit=%zu)", limit);
-  if (limit < 1) {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "glance limit < 1, skipping");
-    return;
-  }
+  if (limit < 1) return;
   const UsageModel *m = (const UsageModel *)context;
 
   if (m->reset_in_sec == 0 && m->tokens_used == 0) {
@@ -50,10 +46,6 @@ static void glance_reload_callback(AppGlanceReloadSession *session,
   time_t now = time(NULL);
   time_t expires = (m->reset_in_sec > 0) ? (now + m->reset_in_sec) : (now + 3600);
 
-  APP_LOG(APP_LOG_LEVEL_INFO,
-          "glance subtitle='%s' now=%ld expires=%ld delta=%ld",
-          s_glance_subtitle, (long)now, (long)expires, (long)(expires - now));
-
   const AppGlanceSlice slice = {
     .layout = {
       .icon = APP_GLANCE_SLICE_DEFAULT_ICON,
@@ -61,20 +53,12 @@ static void glance_reload_callback(AppGlanceReloadSession *session,
     },
     .expiration_time = expires,
   };
-  const AppGlanceResult r = app_glance_add_slice(session, slice);
-  APP_LOG(APP_LOG_LEVEL_INFO, "app_glance_add_slice returned %d", (int)r);
+  app_glance_add_slice(session, slice);
 }
 
 static void publish_glance(void) {
-  if (!s_model.has_data) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: !has_data, skipping");
-    return;
-  }
-  if (s_model.alert_level == ALERT_LEVEL_DISCONNECTED) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: disconnected, skipping");
-    return;
-  }
-  APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: invoking app_glance_reload");
+  if (!s_model.has_data) return;
+  if (s_model.alert_level == ALERT_LEVEL_DISCONNECTED) return;
   app_glance_reload(glance_reload_callback, &s_model);
 }
 
