@@ -95,18 +95,18 @@ void ui_render(UiHandle *h, const UsageModel *m) {
   text_layer_set_text(h->l_name, m->display_name[0] ? m->display_name : "tokenwatch");
 
   if (m->alert_level == ALERT_LEVEL_DISCONNECTED) {
-    text_layer_set_text(h->l_pct, "—");
+    text_layer_set_text(h->l_pct, "--");
     text_layer_set_text(h->l_used, "no signal");
     text_layer_set_text(h->l_reset, "");
     text_layer_set_text(h->l_burn, "");
   } else if (m->reset_in_sec == 0 && m->tokens_used == 0) {
-    text_layer_set_text(h->l_pct, "—");
+    text_layer_set_text(h->l_pct, "--");
     text_layer_set_text(h->l_used, "idle");
     text_layer_set_text(h->l_reset, "ready");
     text_layer_set_text(h->l_burn, "");
   } else {
     if (m->pct == 255) {
-      snprintf(buf_pct, sizeof(buf_pct), "—");
+      snprintf(buf_pct, sizeof(buf_pct), "--");
     } else {
       snprintf(buf_pct, sizeof(buf_pct), "%u%%", (unsigned)m->pct);
     }
