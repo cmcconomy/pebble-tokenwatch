@@ -4,11 +4,15 @@
 struct UiHandle {
   TextLayer *l_name;
   TextLayer *l_pct;
+  Layer     *l_bar;     // 3px progress bar directly under l_pct
   TextLayer *l_used;
   TextLayer *l_reset;
   TextLayer *l_burn;
   TextLayer *l_banner;
 };
+
+// Bar state. update_proc reads this; ui_render writes it then marks dirty.
+static uint8_t s_bar_pct = 255;  // 255 = unknown / no fill
 
 static void format_tokens(char *out, size_t cap, uint32_t v) {
   if (v >= 1000000) {
@@ -46,6 +50,27 @@ static const RowSpec ROW_RESET  = { 62, 11, FONT_KEY_GOTHIC_18 };
 static const RowSpec ROW_BURN   = { 74, 11, FONT_KEY_GOTHIC_18 };
 static const RowSpec ROW_BANNER = { 86, 12, FONT_KEY_GOTHIC_18 };
 
+// Progress-bar update_proc.
+// Layer height is 3px:
+//   row 0: top border (1px, full width)
+//   row 1: fill (1px, width = s_bar_pct% of layer width)
+//   row 2: bottom border (1px, full width)
+static void bar_update_proc(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  GColor stroke = pct_color(s_bar_pct);
+  graphics_context_set_stroke_color(ctx, stroke);
+  // Top + bottom borders.
+  graphics_draw_line(ctx, GPoint(0, 0), GPoint(b.size.w - 1, 0));
+  graphics_draw_line(ctx, GPoint(0, b.size.h - 1), GPoint(b.size.w - 1, b.size.h - 1));
+  // Middle fill (skipped when pct is unknown).
+  if (s_bar_pct != 255 && b.size.h >= 3) {
+    int fill_w = (b.size.w * s_bar_pct) / 100;
+    if (fill_w > 0) {
+      graphics_draw_line(ctx, GPoint(0, 1), GPoint(fill_w - 1, 1));
+    }
+  }
+}
+
 static TextLayer *make_row(Layer *root, GRect bounds, RowSpec spec) {
   int y = bounds.origin.y + (bounds.size.h * spec.y_pct) / 100;
   int h = (bounds.size.h * spec.h_pct) / 100;
@@ -69,6 +94,13 @@ UiHandle *ui_create(Window *window) {
 
   h->l_name   = make_row(root, b, ROW_NAME);
   h->l_pct    = make_row(root, b, ROW_PCT);
+
+  // 3px progress bar in the gap between PCT (ends 46%) and USED (starts 50%).
+  int bar_y = b.origin.y + (b.size.h * 47) / 100;
+  h->l_bar = layer_create(GRect(b.origin.x, bar_y, b.size.w, 3));
+  layer_set_update_proc(h->l_bar, bar_update_proc);
+  layer_add_child(root, h->l_bar);
+
   h->l_used   = make_row(root, b, ROW_USED);
   h->l_reset  = make_row(root, b, ROW_RESET);
   h->l_burn   = make_row(root, b, ROW_BURN);
@@ -79,6 +111,7 @@ UiHandle *ui_create(Window *window) {
 void ui_destroy(UiHandle *h) {
   text_layer_destroy(h->l_name);
   text_layer_destroy(h->l_pct);
+  layer_destroy(h->l_bar);
   text_layer_destroy(h->l_used);
   text_layer_destroy(h->l_reset);
   text_layer_destroy(h->l_burn);
@@ -136,9 +169,16 @@ void ui_render(UiHandle *h, const UsageModel *m) {
 
 #ifdef PBL_COLOR
   text_layer_set_text_color(h->l_pct, pct_color(m->pct));
-#else
-  (void)pct_color(0);
 #endif
+
+  // Sync bar state and repaint. Hide fill (255) in disconnected/idle states.
+  if (m->alert_level == ALERT_LEVEL_DISCONNECTED ||
+      (m->reset_in_sec == 0 && m->tokens_used == 0)) {
+    s_bar_pct = 255;
+  } else {
+    s_bar_pct = m->pct;
+  }
+  layer_mark_dirty(h->l_bar);
 
   text_layer_set_text(h->l_banner, m->banner);
 }
