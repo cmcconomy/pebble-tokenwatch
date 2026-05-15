@@ -14,8 +14,7 @@ function snap(opts) {
 
 var defaultConfig = {
   thresholds_pct: [50, 80, 95],
-  burn_rate_spike_multiplier: 2.0,
-  alerts: { threshold: true, reset: true, burn_spike: true },
+  alerts: { threshold: true, reset: true },
 };
 
 describe('evaluate', function () {
@@ -78,23 +77,6 @@ describe('evaluate', function () {
     expect(r.level).toBe(1);
     expect(r.banner).toMatch(/reset/i);
     expect(r.seenKey).toBe('claude-code|reset|new|2026-05-14T13:00:00Z');
-  });
-
-  test('burn rate spike fires when current > 2× previous-30min average', function () {
-    var prev = snap({ tokens_used: 50, burn_rate_tokens_per_min: 200 });
-    var curr = snap({ tokens_used: 50, burn_rate_tokens_per_min: 500 });
-    var r = alerts.evaluate(curr, prev, defaultConfig, []);
-    expect(r.level).toBe(2);
-    expect(r.banner).toMatch(/spike/i);
-  });
-
-  test('burn rate spike disabled does not fire', function () {
-    var cfg = JSON.parse(JSON.stringify(defaultConfig));
-    cfg.alerts.burn_spike = false;
-    var prev = snap({ tokens_used: 50, burn_rate_tokens_per_min: 200 });
-    var curr = snap({ tokens_used: 50, burn_rate_tokens_per_min: 500 });
-    var r = alerts.evaluate(curr, prev, cfg, []);
-    expect(r.level).toBe(0);
   });
 
   test('disconnected snapshot reports level=4', function () {

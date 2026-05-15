@@ -12,6 +12,10 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   if (s_ui) ui_update_clock(s_ui, tick_time);
 }
 
+static void battery_handler(BatteryChargeState s) {
+  if (s_ui) ui_set_battery(s_ui, s.charge_percent);
+}
+
 // AppGlance: the launcher quick-info slot. Published on every snapshot
 // whose alert_level is not disconnected. Persists in the launcher after
 // the app exits, until expiration_time or the next refresh.
@@ -127,14 +131,17 @@ static void window_load(Window *w) {
   s_ui = ui_create(w);
   model_init(&s_model);
   ui_render(s_ui, &s_model);
-  // Prime the clock header immediately, then refresh every minute.
+  // Prime clock + battery, then subscribe for updates.
+  ui_set_battery(s_ui, battery_state_service_peek().charge_percent);
   time_t now = time(NULL);
   ui_update_clock(s_ui, localtime(&now));
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
+  battery_state_service_subscribe(battery_handler);
   window_set_click_config_provider(w, click_config_provider);
 }
 
 static void window_unload(Window *w) {
+  battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();
   ui_destroy(s_ui);
   s_ui = NULL;

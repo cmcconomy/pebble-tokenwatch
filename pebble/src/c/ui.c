@@ -185,12 +185,21 @@ static void bar_update_proc(Layer *layer, GContext *ctx) {
 // Proportional layout. Vertical percentages of the unobstructed window height.
 typedef struct { int y_pct; int h_pct; const char *font; } RowSpec;
 
+// Layout vertical zones (% of unobstructed window height):
+//   0–11   clock + battery header   (~11%)
+//   12     1px separator
+//   13–15  top padding around main area  (3%)
+//   15–46  PCT row (icon + big % glyph)  (31%)
+//   47–49  3px progress bar
+//   50–52  bottom padding around main area (3%, mirrors top)
+//   52–84  below-the-fold (graphs or used/reset/burn rows)
+//   85–98  banner
 static const RowSpec ROW_CLOCK  = {  1, 10, FONT_KEY_GOTHIC_14 };
 static const RowSpec ROW_PCT    = { 15, 31, FONT_KEY_BITHAM_42_BOLD };
-static const RowSpec ROW_USED   = { 50, 11, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_RESET  = { 62, 11, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_USED   = { 52, 11, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_RESET  = { 63, 11, FONT_KEY_GOTHIC_18 };
 static const RowSpec ROW_BURN   = { 74, 11, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_BANNER = { 86, 12, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_BANNER = { 85, 12, FONT_KEY_GOTHIC_18 };
 
 static int pct_of(int total, int p) { return (total * p) / 100; }
 
@@ -256,7 +265,7 @@ UiHandle *ui_create(Window *window) {
   // Below-the-fold layout in graphs view:
   //   [label][ymax value][----- graph -----]
   // Top row: TOTAL (cumulative). Bottom row: NOW (burn rate).
-  int graphs_top = b.origin.y + pct_of(b.size.h, 50);
+  int graphs_top = b.origin.y + pct_of(b.size.h, 52);
   int graphs_bot = b.origin.y + pct_of(b.size.h, 85);
   int graphs_h   = graphs_bot - graphs_top;
   int graph_h    = (graphs_h - 4) / 2;
@@ -319,14 +328,11 @@ UiHandle *ui_create(Window *window) {
   text_layer_set_text_color(h->l_burn_max, GColorWhite);
   layer_add_child(root, text_layer_get_layer(h->l_burn_max));
 
-  // Start in VIEW_TEXT — hide everything graph-view-only.
-  layer_set_hidden(h->l_burn_graph, true);
-  layer_set_hidden(h->l_cumulative_graph, true);
-  layer_set_hidden(bitmap_layer_get_layer(h->l_burn_label), true);
-  layer_set_hidden(bitmap_layer_get_layer(h->l_cum_label), true);
-  layer_set_hidden(text_layer_get_layer(h->l_burn_max), true);
-  layer_set_hidden(text_layer_get_layer(h->l_cum_max), true);
-  h->view = VIEW_TEXT;
+  // Default view is the graphs dashboard — hide the text rows.
+  layer_set_hidden(text_layer_get_layer(h->l_used),  true);
+  layer_set_hidden(text_layer_get_layer(h->l_reset), true);
+  layer_set_hidden(text_layer_get_layer(h->l_burn),  true);
+  h->view = VIEW_GRAPHS;
 
   // Load the fallback icon so something shows before the first message lands.
   set_icon_for_provider(h, "claude-code");
@@ -398,7 +404,8 @@ static void set_icon_for_provider(UiHandle *h, const char *provider_id) {
   h->icon_provider_id[sizeof(h->icon_provider_id) - 1] = '\0';
 }
 
-static char buf_clock[24];
+static char buf_clock[32];
+static uint8_t s_battery_pct = 100;  // updated by ui_set_battery
 static char buf_pct[8];
 static char buf_used[24];
 static char buf_reset[24];
@@ -413,8 +420,16 @@ void ui_update_clock(UiHandle *h, struct tm *t) {
     strftime(timepart, sizeof(timepart), "%l:%M%p", t);
   }
   strftime(datepart, sizeof(datepart), "%b %e", t);
-  snprintf(buf_clock, sizeof(buf_clock), "%s  %s", timepart, datepart);
+  snprintf(buf_clock, sizeof(buf_clock), "%s  %s  B%u",
+           timepart, datepart, (unsigned)s_battery_pct);
   text_layer_set_text(h->l_clock, buf_clock);
+}
+
+void ui_set_battery(UiHandle *h, uint8_t pct) {
+  s_battery_pct = pct;
+  // Repaint the clock string immediately with the new value.
+  time_t now = time(NULL);
+  ui_update_clock(h, localtime(&now));
 }
 
 void ui_render(UiHandle *h, const UsageModel *m) {

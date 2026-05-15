@@ -48,26 +48,10 @@ function checkReset(curr, prev, cfg, seen) {
   };
 }
 
-function checkBurnSpike(curr, prev, cfg, seen) {
-  if (!cfg.alerts || !cfg.alerts.burn_spike) return null;
-  var prevRate = prev.burn_rate_tokens_per_min || 0;
-  var currRate = curr.burn_rate_tokens_per_min || 0;
-  if (prevRate <= 0) return null;
-  if (currRate < prevRate * cfg.burn_rate_spike_multiplier) return null;
-  var key = curr.provider_id + '|burn_spike|' + curr.window_start + '|' + Math.floor(currRate / 100);
-  if (seen.indexOf(key) !== -1) return null;
-  return {
-    level: 2,
-    banner: 'Burn rate just spiked.',
-    seenKey: key,
-  };
-}
-
 function evaluate(curr, prev, cfg, seen) {
   if (!prev) return { level: 0, banner: '', seenKey: null };
   // Highest-severity wins.
   var results = [
-    checkBurnSpike(curr, prev, cfg, seen),
     checkThresholds(curr, prev, cfg, seen),
     checkReset(curr, prev, cfg, seen),
   ];

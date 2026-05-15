@@ -7,7 +7,7 @@ describe('buildConfigUrl', function () {
       bearer_token: 'abc',
       poll_interval_sec: 30,
       thresholds_pct: [50, 80, 95],
-      alerts: { threshold: true, reset: true, burn_spike: false },
+      alerts: { threshold: true, reset: true },
     });
     expect(url.indexOf('data:text/html')).toBe(0);
     var html = decodeURIComponent(url.substring(url.indexOf(',') + 1));
@@ -16,7 +16,7 @@ describe('buildConfigUrl', function () {
     expect(html).toMatch(/value="abc"/);
     expect(html).toMatch(/value="30"/);
     expect(html).toMatch(/value="50,80,95"/);
-    expect(html).toMatch(/id="alert_burn_spike"[^>]*(?!checked)/);
+    expect(html).not.toMatch(/burn_spike/);
     expect(html).toMatch(/id="alert_threshold"[^>]*checked/);
   });
 });
@@ -30,7 +30,6 @@ describe('parseConfigResponse', function () {
       thresholds_pct: '60,75,90',
       alert_threshold: 'on',
       alert_reset: null,
-      alert_burn_spike: 'on',
     }));
     expect(settings.daemon_url).toBe('http://1.2.3.4:8787');
     expect(settings.bearer_token).toBe('tok');
@@ -38,7 +37,7 @@ describe('parseConfigResponse', function () {
     expect(settings.thresholds_pct).toEqual([60, 75, 90]);
     expect(settings.alerts.threshold).toBe(true);
     expect(settings.alerts.reset).toBe(false);
-    expect(settings.alerts.burn_spike).toBe(true);
+    expect(settings.alerts.burn_spike).toBeUndefined();
   });
 
   test('clamps poll interval into [15, 120]', function () {

@@ -8,7 +8,7 @@ function htmlEscape(s) {
 
 function buildHtml(s) {
   var thresholds = (s.thresholds_pct || [50, 80, 95]).join(',');
-  var alerts = s.alerts || { threshold: true, reset: true, burn_spike: true };
+  var alerts = s.alerts || { threshold: true, reset: true };
   function checked(b) { return b ? 'checked' : ''; }
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
@@ -24,7 +24,6 @@ function buildHtml(s) {
     '<label>Color thresholds (CSV, e.g. 50,80,95)<br><input type="text" name="thresholds_pct" value="' + htmlEscape(thresholds) + '"></label>',
     '<label><input type="checkbox" id="alert_threshold" name="alert_threshold" ' + checked(alerts.threshold) + '> Threshold alerts</label>',
     '<label><input type="checkbox" id="alert_reset" name="alert_reset" ' + checked(alerts.reset) + '> Window-reset alert</label>',
-    '<label><input type="checkbox" id="alert_burn_spike" name="alert_burn_spike" ' + checked(alerts.burn_spike) + '> Burn-rate spike</label>',
     '<button type="submit">Save</button>',
     '</form>',
     '<script>document.getElementById("f").addEventListener("submit",function(e){e.preventDefault();var fd=new FormData(e.target);var o={};fd.forEach(function(v,k){o[k]=v;});document.location="pebblejs://close#"+encodeURIComponent(JSON.stringify(o));});</script>',
@@ -59,7 +58,6 @@ function parseConfigResponse(jsonStr) {
     alerts: {
       threshold: raw.alert_threshold === 'on',
       reset: raw.alert_reset === 'on',
-      burn_spike: raw.alert_burn_spike === 'on',
     },
   };
 }

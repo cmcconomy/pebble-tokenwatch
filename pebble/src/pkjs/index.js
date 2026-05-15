@@ -27,7 +27,7 @@ function defaultSettings() {
     bearer_token: '',
     poll_interval_sec: 30,
     thresholds_pct: [50, 80, 95],
-    alerts: { threshold: true, reset: true, burn_spike: true },
+    alerts: { threshold: true, reset: true },
   };
 }
 
