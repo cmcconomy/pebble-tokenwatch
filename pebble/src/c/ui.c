@@ -121,7 +121,7 @@ void ui_destroy(UiHandle *h) {
 
 static char buf_pct[8];
 static char buf_used[24];
-static char buf_reset[16];
+static char buf_reset[24];
 static char buf_burn[24];
 
 void ui_render(UiHandle *h, const UsageModel *m) {
@@ -157,7 +157,15 @@ void ui_render(UiHandle *h, const UsageModel *m) {
     text_layer_set_text(h->l_used, buf_used);
 
     int32_t s = m->reset_in_sec < 0 ? 0 : m->reset_in_sec;
-    snprintf(buf_reset, sizeof(buf_reset), "resets %ld:%02ld", (long)(s / 3600), (long)((s / 60) % 60));
+    time_t end_unix = time(NULL) + s;
+    struct tm *end_local = localtime(&end_unix);
+    char timebuf[12];
+    if (clock_is_24h_style()) {
+      strftime(timebuf, sizeof(timebuf), "%H:%M", end_local);
+    } else {
+      strftime(timebuf, sizeof(timebuf), "%l:%M%p", end_local);
+    }
+    snprintf(buf_reset, sizeof(buf_reset), "resets @ %s", timebuf);
     text_layer_set_text(h->l_reset, buf_reset);
 
     const char *arrow = (m->trend > 0) ? "^" : (m->trend < 0) ? "v" : "-";
