@@ -38,6 +38,16 @@
           "type": "bitmap",
           "name": "ICON_CLAUDE_CODE",
           "file": "images/icon_claude_code.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "LABEL_NOW",
+          "file": "images/label_now.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "LABEL_TOTAL",
+          "file": "images/label_total.png"
         }
       ]
     },

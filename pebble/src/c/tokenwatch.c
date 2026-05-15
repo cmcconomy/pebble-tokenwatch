@@ -93,6 +93,11 @@ static void vibe_for_level(uint8_t level) {
 
 static void inbox_received(DictionaryIterator *iter, void *ctx) {
   model_apply_dict(&s_model, iter);
+  // Record this snapshot in the graph history *before* rendering, so the
+  // graphs view sees the new point as soon as ui_render fires.
+  if (s_model.has_data) {
+    ui_push_snapshot(s_model.burn_rate, s_model.tokens_used);
+  }
   ui_render(s_ui, &s_model);
   publish_glance();
   // Vibrate only on alert-level *transition* upward.
@@ -108,6 +113,15 @@ static void inbox_dropped(AppMessageResult reason, void *ctx) {
   APP_LOG(APP_LOG_LEVEL_WARNING, "inbox dropped: %d", reason);
 }
 
+static void down_click_handler(ClickRecognizerRef rec, void *ctx) {
+  if (!s_ui) return;
+  ui_set_view(s_ui, ui_get_view(s_ui) == VIEW_TEXT ? VIEW_GRAPHS : VIEW_TEXT);
+}
+
+static void click_config_provider(void *ctx) {
+  window_single_click_subscribe(BUTTON_ID_DOWN, down_click_handler);
+}
+
 static void window_load(Window *w) {
   window_set_background_color(w, GColorBlack);
   s_ui = ui_create(w);
@@ -117,6 +131,7 @@ static void window_load(Window *w) {
   time_t now = time(NULL);
   ui_update_clock(s_ui, localtime(&now));
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
+  window_set_click_config_provider(w, click_config_provider);
 }
 
 static void window_unload(Window *w) {
