@@ -20,7 +20,7 @@ async def test_watchdog_event_reaches_snapshot(tmp_path: Path):
 
     now = datetime(2026, 5, 14, 14, 0, tzinfo=timezone.utc)
     provider = ClaudeCodeProvider(
-        settings=ClaudeCodeSettings(claude_dir=tmp_path, plan_tier_override_tokens=0),
+        settings=ClaudeCodeSettings(claude_dir=tmp_path, plan_tier_override_tokens=0, enable_cli_probe=False),
         clock=lambda: now,
     )
     await provider.start()

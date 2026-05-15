@@ -22,6 +22,8 @@ class ProviderRegistry:
                 settings=ClaudeCodeSettings(
                     claude_dir=cc.claude_dir,
                     plan_tier_override_tokens=cc.plan_tier_override_tokens,
+                    enable_cli_probe=cc.enable_cli_probe,
+                    cli_probe_ttl_sec=cc.cli_probe_ttl_sec,
                 ),
             )
             self._providers[provider.provider_id] = provider

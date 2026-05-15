@@ -28,6 +28,7 @@ async def test_snapshot_inside_active_window(claude_dir: Path):
     settings = ClaudeCodeSettings(
         claude_dir=claude_dir,
         plan_tier_override_tokens=0,
+        enable_cli_probe=False,
     )
     # Last event in fixture is 2026-05-14T14:00:00Z. Window: 14:00–19:00.
     now = datetime(2026, 5, 14, 14, 30, tzinfo=timezone.utc)
@@ -50,7 +51,7 @@ async def test_snapshot_inside_active_window(claude_dir: Path):
 
 @pytest.mark.asyncio
 async def test_snapshot_outside_active_window(claude_dir: Path):
-    settings = ClaudeCodeSettings(claude_dir=claude_dir, plan_tier_override_tokens=0)
+    settings = ClaudeCodeSettings(claude_dir=claude_dir, plan_tier_override_tokens=0, enable_cli_probe=False)
     now = datetime(2026, 5, 14, 23, 0, tzinfo=timezone.utc)  # past window_end 19:00
     provider = ClaudeCodeProvider(settings=settings, clock=lambda: now)
     await provider.start()
@@ -67,7 +68,7 @@ async def test_snapshot_outside_active_window(claude_dir: Path):
 
 @pytest.mark.asyncio
 async def test_apply_override(claude_dir: Path):
-    settings = ClaudeCodeSettings(claude_dir=claude_dir, plan_tier_override_tokens=0)
+    settings = ClaudeCodeSettings(claude_dir=claude_dir, plan_tier_override_tokens=0, enable_cli_probe=False)
     now = datetime(2026, 5, 14, 14, 30, tzinfo=timezone.utc)
     provider = ClaudeCodeProvider(settings=settings, clock=lambda: now)
     await provider.start()

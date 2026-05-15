@@ -20,6 +20,7 @@ def _config_for(claude_dir: Path, token: str = "test-token") -> Config:
                 enabled=True,
                 claude_dir=claude_dir,
                 plan_tier_override_tokens=0,
+                enable_cli_probe=False,
             )
         ),
     )

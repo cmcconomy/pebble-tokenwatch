@@ -1,19 +1,23 @@
 """ClaudeCodeProvider — owns the in-memory event log and produces UsageSnapshots."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import threading
+import time as _time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from tokenwatch.models import OverrideRequest, UsageSnapshot, WindowKind
+from tokenwatch.models import LimitSource, OverrideRequest, UsageSnapshot, WindowKind
 
 from .limits import resolve_limit
 from .scanner import scan_directory
 from .transcript import TurnEvent
+from .usage_probe import ProbeResult, probe_usage
 from .watcher import TranscriptObserver
 from .window import burn_rate_tokens_per_min, completed_window_totals, current_window
 
@@ -25,6 +29,8 @@ class ClaudeCodeSettings:
     claude_dir: Path
     plan_tier_override_tokens: int = 0
     retention: timedelta = field(default_factory=lambda: timedelta(days=30))
+    enable_cli_probe: bool = True
+    cli_probe_ttl_sec: float = 60.0
 
 
 def _utcnow() -> datetime:
@@ -40,21 +46,24 @@ class ClaudeCodeProvider:
         *,
         settings: ClaudeCodeSettings,
         clock: Callable[[], datetime] = _utcnow,
+        probe_fn: Callable[[], ProbeResult | None] = probe_usage,
     ) -> None:
         self._settings = settings
         self._clock = clock
+        self._probe_fn = probe_fn
         self._events: deque[TurnEvent] = deque()
         self._user_override: int | None = None
         # threading.Lock protects mutable state from watchdog's background thread.
         self._lock = threading.Lock()
         self._observer: TranscriptObserver | None = None
+        # cli_probe cache (TTL-gated)
+        self._probe_cache: ProbeResult | None = None
+        self._probe_inflight: asyncio.Lock | None = None  # lazy: tied to running loop
 
     async def start(self) -> None:
-        # Warm start from disk — single-threaded at this point, no lock needed.
         for evt in scan_directory(self._settings.claude_dir):
             self._events.append(evt)
         self._prune()
-        # Start observer — _ingest_sync will be called from watchdog's thread.
         observer = TranscriptObserver(
             claude_dir=self._settings.claude_dir,
             on_events=self._ingest_sync,
@@ -68,8 +77,9 @@ class ClaudeCodeProvider:
             self._observer = None
 
     async def snapshot(self) -> UsageSnapshot:
+        probe = await self._get_probe() if self._settings.enable_cli_probe else None
         with self._lock:
-            return self._build_snapshot()
+            return self._build_snapshot(probe=probe)
 
     async def apply_override(self, override: OverrideRequest) -> None:
         with self._lock:
@@ -78,29 +88,49 @@ class ClaudeCodeProvider:
     # --- internals ---
 
     def _ingest_sync(self, events: list[TurnEvent]) -> None:
-        """Called from watchdog's background thread; protected by threading.Lock."""
         with self._lock:
             for evt in events:
                 self._events.append(evt)
             self._prune()
 
     def _prune(self) -> None:
-        """Must be called under self._lock (or before observer starts)."""
         cutoff = self._clock() - self._settings.retention
         while self._events and self._events[0].timestamp < cutoff:
             self._events.popleft()
 
-    def _build_snapshot(self) -> UsageSnapshot:
+    async def _get_probe(self) -> ProbeResult | None:
+        """Return a cached probe if fresh, else run a new one off the event loop.
+
+        Failures are swallowed; caller falls back to inferred resolution.
+        """
+        now = _time.time()
+        cached = self._probe_cache
+        if cached is not None and (now - cached.captured_at) < self._settings.cli_probe_ttl_sec:
+            return cached
+        # Coalesce concurrent callers so we only spawn one claude at a time.
+        if self._probe_inflight is None:
+            self._probe_inflight = asyncio.Lock()
+        async with self._probe_inflight:
+            # Another caller may have refreshed while we waited.
+            cached = self._probe_cache
+            if cached is not None and (_time.time() - cached.captured_at) < self._settings.cli_probe_ttl_sec:
+                return cached
+            try:
+                result = await asyncio.to_thread(self._probe_fn)
+            except Exception:
+                logger.exception("cli_probe spawn failed")
+                result = None
+            if result is not None:
+                self._probe_cache = result
+            return result
+
+    def _build_snapshot(self, *, probe: ProbeResult | None = None) -> UsageSnapshot:
         """Must be called under self._lock."""
         now = self._clock()
         events = list(self._events)
         window = current_window(events, now)
         totals = completed_window_totals(events, now)
-        resolution = resolve_limit(
-            completed_totals=totals,
-            user_override=self._user_override,
-            configured_minimum=self._settings.plan_tier_override_tokens,
-        )
+
         if window is None:
             window_start = now
             window_end = now
@@ -109,6 +139,29 @@ class ClaudeCodeProvider:
             window_start = window.start
             window_end = window.end
             tokens_used = window.tokens_used
+
+        # Limit resolution chain: user_override > cli_probe > inferred.
+        if self._user_override is not None and self._user_override > 0:
+            tokens_limit: int | None = self._user_override
+            limit_source = LimitSource.USER
+        elif (
+            probe is not None
+            and probe.session_pct > 0
+            and tokens_used > 0
+        ):
+            # Back-calculate the implied limit from the live percentage so
+            # tokens_used / tokens_limit = probe.session_pct/100 on the watch.
+            tokens_limit = math.ceil(tokens_used * 100 / probe.session_pct)
+            limit_source = LimitSource.CLI_PROBE
+        else:
+            resolution = resolve_limit(
+                completed_totals=totals,
+                user_override=None,
+                configured_minimum=self._settings.plan_tier_override_tokens,
+            )
+            tokens_limit = resolution.tokens_limit
+            limit_source = resolution.source
+
         return UsageSnapshot(
             provider_id=self.provider_id,
             display_name=self.display_name,
@@ -116,8 +169,8 @@ class ClaudeCodeProvider:
             window_start=window_start,
             window_end=window_end,
             tokens_used=tokens_used,
-            tokens_limit=resolution.tokens_limit,
-            limit_source=resolution.source,
+            tokens_limit=tokens_limit,
+            limit_source=limit_source,
             cost_used_usd=None,
             cost_limit_usd=None,
             burn_rate_tokens_per_min=burn_rate_tokens_per_min(events, now),

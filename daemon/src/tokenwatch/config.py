@@ -22,6 +22,11 @@ class ClaudeCodeProviderConfig(BaseModel):
     enabled: bool = True
     claude_dir: Path = Field(default_factory=lambda: Path.home() / ".claude")
     plan_tier_override_tokens: int = 0
+    # cli_probe: spawn `claude` and scrape /usage for the authoritative
+    # subscription percentages. ~7s per probe; cached for cli_probe_ttl_sec.
+    # When disabled or unavailable, falls back to the inferred limit.
+    enable_cli_probe: bool = True
+    cli_probe_ttl_sec: float = 60.0
 
 
 class ProvidersConfig(BaseModel):
