@@ -101,7 +101,8 @@ Then from the dev machine:
 2. **Missing `wscript`.** SDK 4.9 rejects projects without it as "very outdated." Always copy from `pebble new-project` output.
 3. **`TOKENWATCH_SERVER__BIND` (or any nested env var) silently ignored by the daemon.** `load_config()` uses `Config.model_validate(file_data)` which bypasses pydantic-settings env loading. Only `TOKENWATCH_BEARER_TOKEN` and `TOKENWATCH_CONFIG` are manually wired. For LAN access, write a TOML file and pass `TOKENWATCH_CONFIG=/path/to/file.toml`.
 4. **Wi-Fi client isolation kills `pebble install --phone`.** Symptom: ARP entry stays `(incomplete)`, all TCP probes time out. Fix: disable AP/client isolation in the router admin, or use `--cloudpebble`/AirDrop instead.
-5. **ICMP is not a reachability test for phones.** iOS firewall drops ICMP by default; many Android ROMs do too. Use a TCP probe (`nc -zv <ip> 80`) or check the ARP table (`arp -n <ip>` — `incomplete` means layer-2 isolation).
+5. **ICMP is not a reachability test for phones.** iOS firewall drops ICMP by default; many Android ROMs do too. Use a TCP probe (`nc -zv <ip> 80`) or just *try the install* — `pebble install --phone <ip>` is the actual test that matters. **`arp -n <ip>` returning `incomplete` is NOT a reliable isolation signal either** — macOS doesn't maintain ARP entries for hosts you haven't recently sent traffic to, so a fresh `arp -n` against an idle peer always shows incomplete even on a perfectly bridged LAN. We chased this red herring once.
+6. **`text_layer_set_text_color()` must be called unconditionally.** Default text color is `GColorBlack`. If the window background is also black (`GColorBlack`), text is invisible. Use `GColorWhite` — it resolves to white on color displays and to the lone non-background color on monochrome (e.g. flint). Never wrap `text_layer_set_text_color` in `#ifdef PBL_COLOR` — that's the path to a fully-black screen on mono hardware.
 
 ## Layout & screen-size practice
 
