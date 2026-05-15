@@ -1,20 +1,34 @@
 #include "ui.h"
 #include "appmsg_keys.h"
+#include <string.h>
 
 struct UiHandle {
-  TextLayer *l_clock;   // top header: "15:30  May 15"
-  Layer     *l_sep;     // 1px separator under header
-  Layer     *l_icon;    // provider icon (drawn programmatically) left of pct
-  TextLayer *l_pct;     // big percent glyph
-  Layer     *l_bar;     // 3px progress bar under pct
-  TextLayer *l_used;
-  TextLayer *l_reset;
-  TextLayer *l_burn;
-  TextLayer *l_banner;
+  TextLayer    *l_clock;   // top header: "15:30  May 15"
+  Layer        *l_sep;     // 1px separator under header
+  BitmapLayer  *l_icon;    // provider icon (PNG bitmap) left of pct
+  GBitmap      *icon_bmp;  // owned; reloaded when provider changes
+  char          icon_provider_id[32];  // tracks which icon is currently loaded
+  TextLayer    *l_pct;     // big percent glyph
+  Layer        *l_bar;     // 3px progress bar under pct
+  TextLayer    *l_used;
+  TextLayer    *l_reset;
+  TextLayer    *l_burn;
+  TextLayer    *l_banner;
 };
 
 // Bar state. update_proc reads this; ui_render writes it then marks dirty.
 static uint8_t s_bar_pct = 255;  // 255 = unknown / no fill
+
+static void set_icon_for_provider(UiHandle *h, const char *provider_id);
+
+// Provider → bitmap resource. Add new entries here when adding providers.
+// The empty provider_id is the fallback (used when no provider has reported).
+static uint32_t icon_resource_for(const char *provider_id) {
+  if (provider_id && strcmp(provider_id, "claude-code") == 0) {
+    return RESOURCE_ID_ICON_CLAUDE_CODE;
+  }
+  return RESOURCE_ID_ICON_CLAUDE_CODE;  // fallback until more providers ship
+}
 
 static void format_tokens(char *out, size_t cap, uint32_t v) {
   if (v >= 1000000) {
@@ -44,22 +58,6 @@ static void sep_update_proc(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_draw_line(ctx, GPoint(0, 0), GPoint(b.size.w - 1, 0));
-}
-
-// Claude Code starburst icon: 8 rays through a center point.
-static void icon_starburst_update_proc(Layer *layer, GContext *ctx) {
-  GRect b = layer_get_bounds(layer);
-  int cx = b.size.w / 2;
-  int cy = b.size.h / 2;
-  int r = (b.size.w < b.size.h ? b.size.w : b.size.h) / 2 - 1;
-  graphics_context_set_stroke_color(ctx, pct_color(s_bar_pct));
-  // Cardinal rays (full length)
-  graphics_draw_line(ctx, GPoint(cx - r, cy), GPoint(cx + r, cy));
-  graphics_draw_line(ctx, GPoint(cx, cy - r), GPoint(cx, cy + r));
-  // Diagonal rays (slightly shorter — sin(45°) * r)
-  int d = (r * 7) / 10;
-  graphics_draw_line(ctx, GPoint(cx - d, cy - d), GPoint(cx + d, cy + d));
-  graphics_draw_line(ctx, GPoint(cx + d, cy - d), GPoint(cx - d, cy + d));
 }
 
 // 3px progress bar.
@@ -116,17 +114,21 @@ UiHandle *ui_create(Window *window) {
   layer_set_update_proc(h->l_sep, sep_update_proc);
   layer_add_child(root, h->l_sep);
 
-  // Icon: square, left side of the PCT row, vertically centered with the
-  // big percent glyph. Size scaled from the PCT row height.
+  // Icon: square BitmapLayer, left of the PCT row, vertically centered with
+  // the big percent glyph. Bitmap is loaded lazily based on provider_id.
   int pct_y = b.origin.y + pct_of(b.size.h, ROW_PCT.y_pct);
   int pct_h = pct_of(b.size.h, ROW_PCT.h_pct);
-  int icon_size = pct_h * 70 / 100;  // slightly smaller than text height
+  int icon_size = pct_h * 80 / 100;
   if (icon_size > 36) icon_size = 36;
   int icon_x = b.origin.x + 6;
   int icon_y = pct_y + (pct_h - icon_size) / 2;
-  h->l_icon = layer_create(GRect(icon_x, icon_y, icon_size, icon_size));
-  layer_set_update_proc(h->l_icon, icon_starburst_update_proc);
-  layer_add_child(root, h->l_icon);
+  h->l_icon = bitmap_layer_create(GRect(icon_x, icon_y, icon_size, icon_size));
+  bitmap_layer_set_background_color(h->l_icon, GColorClear);
+  bitmap_layer_set_compositing_mode(h->l_icon, GCompOpSet);
+  bitmap_layer_set_alignment(h->l_icon, GAlignCenter);
+  h->icon_bmp = NULL;
+  h->icon_provider_id[0] = '\0';
+  layer_add_child(root, bitmap_layer_get_layer(h->l_icon));
 
   // PCT TextLayer: from right of icon to right edge.
   int pct_x_off = icon_size + 10;
@@ -143,13 +145,16 @@ UiHandle *ui_create(Window *window) {
   h->l_reset  = make_text_row(root, b, ROW_RESET, 0, b.size.w);
   h->l_burn   = make_text_row(root, b, ROW_BURN, 0, b.size.w);
   h->l_banner = make_text_row(root, b, ROW_BANNER, 0, b.size.w);
+  // Load the fallback icon so something shows before the first message lands.
+  set_icon_for_provider(h, "claude-code");
   return h;
 }
 
 void ui_destroy(UiHandle *h) {
   text_layer_destroy(h->l_clock);
   layer_destroy(h->l_sep);
-  layer_destroy(h->l_icon);
+  bitmap_layer_destroy(h->l_icon);
+  if (h->icon_bmp) gbitmap_destroy(h->icon_bmp);
   text_layer_destroy(h->l_pct);
   layer_destroy(h->l_bar);
   text_layer_destroy(h->l_used);
@@ -157,6 +162,26 @@ void ui_destroy(UiHandle *h) {
   text_layer_destroy(h->l_burn);
   text_layer_destroy(h->l_banner);
   free(h);
+}
+
+// Load the icon for `provider_id` if it differs from what's currently loaded.
+// Reuses an existing bitmap when the provider hasn't changed.
+static void set_icon_for_provider(UiHandle *h, const char *provider_id) {
+  const char *id = provider_id ? provider_id : "";
+  if (strcmp(h->icon_provider_id, id) == 0 && h->icon_bmp) {
+    return;  // already correct
+  }
+  if (h->icon_bmp) {
+    bitmap_layer_set_bitmap(h->l_icon, NULL);
+    gbitmap_destroy(h->icon_bmp);
+    h->icon_bmp = NULL;
+  }
+  h->icon_bmp = gbitmap_create_with_resource(icon_resource_for(id));
+  if (h->icon_bmp) {
+    bitmap_layer_set_bitmap(h->l_icon, h->icon_bmp);
+  }
+  strncpy(h->icon_provider_id, id, sizeof(h->icon_provider_id) - 1);
+  h->icon_provider_id[sizeof(h->icon_provider_id) - 1] = '\0';
 }
 
 static char buf_clock[24];
@@ -238,7 +263,7 @@ void ui_render(UiHandle *h, const UsageModel *m) {
     s_bar_pct = m->pct;
   }
   layer_mark_dirty(h->l_bar);
-  layer_mark_dirty(h->l_icon);  // icon color follows pct_color too
 
+  set_icon_for_provider(h, m->provider_id);
   text_layer_set_text(h->l_banner, m->banner);
 }

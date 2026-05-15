@@ -32,7 +32,15 @@
       "LIMIT_SOURCE",
       "BANNER"
     ],
-    "resources": { "media": [] },
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "ICON_CLAUDE_CODE",
+          "file": "images/icon_claude_code.png"
+        }
+      ]
+    },
     "capabilities": ["configurable"]
   }
 }
