@@ -2,9 +2,11 @@
 #include "appmsg_keys.h"
 
 struct UiHandle {
-  TextLayer *l_name;
-  TextLayer *l_pct;
-  Layer     *l_bar;     // 3px progress bar directly under l_pct
+  TextLayer *l_clock;   // top header: "15:30  May 15"
+  Layer     *l_sep;     // 1px separator under header
+  Layer     *l_icon;    // provider icon (drawn programmatically) left of pct
+  TextLayer *l_pct;     // big percent glyph
+  Layer     *l_bar;     // 3px progress bar under pct
   TextLayer *l_used;
   TextLayer *l_reset;
   TextLayer *l_burn;
@@ -37,32 +39,36 @@ static GColor pct_color(uint8_t pct) {
 #endif
 }
 
-// Proportional layout: six rows scaled to the unobstructed window height.
-// Y offsets are expressed as percentages so the layout adapts to every
-// supported screen (144x168 .. 260x260) and shrinks when the system shows
-// a Quick View / notification overlay.
-typedef struct { int y_pct; int h_pct; const char *font; } RowSpec;
+// 1px horizontal separator line.
+static void sep_update_proc(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  graphics_draw_line(ctx, GPoint(0, 0), GPoint(b.size.w - 1, 0));
+}
 
-static const RowSpec ROW_NAME   = {  2, 12, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_PCT    = { 16, 30, FONT_KEY_BITHAM_42_BOLD };
-static const RowSpec ROW_USED   = { 50, 11, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_RESET  = { 62, 11, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_BURN   = { 74, 11, FONT_KEY_GOTHIC_18 };
-static const RowSpec ROW_BANNER = { 86, 12, FONT_KEY_GOTHIC_18 };
+// Claude Code starburst icon: 8 rays through a center point.
+static void icon_starburst_update_proc(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  int cx = b.size.w / 2;
+  int cy = b.size.h / 2;
+  int r = (b.size.w < b.size.h ? b.size.w : b.size.h) / 2 - 1;
+  graphics_context_set_stroke_color(ctx, pct_color(s_bar_pct));
+  // Cardinal rays (full length)
+  graphics_draw_line(ctx, GPoint(cx - r, cy), GPoint(cx + r, cy));
+  graphics_draw_line(ctx, GPoint(cx, cy - r), GPoint(cx, cy + r));
+  // Diagonal rays (slightly shorter — sin(45°) * r)
+  int d = (r * 7) / 10;
+  graphics_draw_line(ctx, GPoint(cx - d, cy - d), GPoint(cx + d, cy + d));
+  graphics_draw_line(ctx, GPoint(cx + d, cy - d), GPoint(cx - d, cy + d));
+}
 
-// Progress-bar update_proc.
-// Layer height is 3px:
-//   row 0: top border (1px, full width)
-//   row 1: fill (1px, width = s_bar_pct% of layer width)
-//   row 2: bottom border (1px, full width)
+// 3px progress bar.
 static void bar_update_proc(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   GColor stroke = pct_color(s_bar_pct);
   graphics_context_set_stroke_color(ctx, stroke);
-  // Top + bottom borders.
   graphics_draw_line(ctx, GPoint(0, 0), GPoint(b.size.w - 1, 0));
   graphics_draw_line(ctx, GPoint(0, b.size.h - 1), GPoint(b.size.w - 1, b.size.h - 1));
-  // Middle fill (skipped when pct is unknown).
   if (s_bar_pct != 255 && b.size.h >= 3) {
     int fill_w = (b.size.w * s_bar_pct) / 100;
     if (fill_w > 0) {
@@ -71,17 +77,26 @@ static void bar_update_proc(Layer *layer, GContext *ctx) {
   }
 }
 
-static TextLayer *make_row(Layer *root, GRect bounds, RowSpec spec) {
-  int y = bounds.origin.y + (bounds.size.h * spec.y_pct) / 100;
-  int h = (bounds.size.h * spec.h_pct) / 100;
-  TextLayer *t = text_layer_create(GRect(bounds.origin.x, y, bounds.size.w, h));
+// Proportional layout. Vertical percentages of the unobstructed window height.
+typedef struct { int y_pct; int h_pct; const char *font; } RowSpec;
+
+static const RowSpec ROW_CLOCK  = {  1, 10, FONT_KEY_GOTHIC_14 };
+static const RowSpec ROW_PCT    = { 15, 31, FONT_KEY_BITHAM_42_BOLD };
+static const RowSpec ROW_USED   = { 50, 11, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_RESET  = { 62, 11, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_BURN   = { 74, 11, FONT_KEY_GOTHIC_18 };
+static const RowSpec ROW_BANNER = { 86, 12, FONT_KEY_GOTHIC_18 };
+
+static int pct_of(int total, int p) { return (total * p) / 100; }
+
+static TextLayer *make_text_row(Layer *root, GRect bounds, RowSpec spec,
+                                int x_offset, int width) {
+  int y = bounds.origin.y + pct_of(bounds.size.h, spec.y_pct);
+  int h = pct_of(bounds.size.h, spec.h_pct);
+  TextLayer *t = text_layer_create(GRect(bounds.origin.x + x_offset, y, width, h));
   text_layer_set_font(t, fonts_get_system_font(spec.font));
   text_layer_set_text_alignment(t, GTextAlignmentCenter);
   text_layer_set_background_color(t, GColorClear);
-  // GColorWhite resolves to the only non-background color on monochrome
-  // hardware (e.g. flint), and to white on color hardware. MUST be set
-  // unconditionally — without it the default is GColorBlack, which on
-  // our black window background renders as an invisible black-on-black.
   text_layer_set_text_color(t, GColorWhite);
   layer_add_child(root, text_layer_get_layer(t));
   return t;
@@ -92,24 +107,49 @@ UiHandle *ui_create(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect b = layer_get_unobstructed_bounds(root);
 
-  h->l_name   = make_row(root, b, ROW_NAME);
-  h->l_pct    = make_row(root, b, ROW_PCT);
+  // Top header: clock + date, full width.
+  h->l_clock = make_text_row(root, b, ROW_CLOCK, 0, b.size.w);
 
-  // 3px progress bar in the gap between PCT (ends 46%) and USED (starts 50%).
-  int bar_y = b.origin.y + (b.size.h * 47) / 100;
+  // 1px separator just below the clock row.
+  int sep_y = b.origin.y + pct_of(b.size.h, ROW_CLOCK.y_pct + ROW_CLOCK.h_pct + 1);
+  h->l_sep = layer_create(GRect(b.origin.x + 4, sep_y, b.size.w - 8, 1));
+  layer_set_update_proc(h->l_sep, sep_update_proc);
+  layer_add_child(root, h->l_sep);
+
+  // Icon: square, left side of the PCT row, vertically centered with the
+  // big percent glyph. Size scaled from the PCT row height.
+  int pct_y = b.origin.y + pct_of(b.size.h, ROW_PCT.y_pct);
+  int pct_h = pct_of(b.size.h, ROW_PCT.h_pct);
+  int icon_size = pct_h * 70 / 100;  // slightly smaller than text height
+  if (icon_size > 36) icon_size = 36;
+  int icon_x = b.origin.x + 6;
+  int icon_y = pct_y + (pct_h - icon_size) / 2;
+  h->l_icon = layer_create(GRect(icon_x, icon_y, icon_size, icon_size));
+  layer_set_update_proc(h->l_icon, icon_starburst_update_proc);
+  layer_add_child(root, h->l_icon);
+
+  // PCT TextLayer: from right of icon to right edge.
+  int pct_x_off = icon_size + 10;
+  int pct_w = b.size.w - pct_x_off - 4;
+  h->l_pct = make_text_row(root, b, ROW_PCT, pct_x_off, pct_w);
+
+  // 3px progress bar spans full width, just under the PCT row.
+  int bar_y = b.origin.y + pct_of(b.size.h, ROW_PCT.y_pct + ROW_PCT.h_pct + 1);
   h->l_bar = layer_create(GRect(b.origin.x, bar_y, b.size.w, 3));
   layer_set_update_proc(h->l_bar, bar_update_proc);
   layer_add_child(root, h->l_bar);
 
-  h->l_used   = make_row(root, b, ROW_USED);
-  h->l_reset  = make_row(root, b, ROW_RESET);
-  h->l_burn   = make_row(root, b, ROW_BURN);
-  h->l_banner = make_row(root, b, ROW_BANNER);
+  h->l_used   = make_text_row(root, b, ROW_USED, 0, b.size.w);
+  h->l_reset  = make_text_row(root, b, ROW_RESET, 0, b.size.w);
+  h->l_burn   = make_text_row(root, b, ROW_BURN, 0, b.size.w);
+  h->l_banner = make_text_row(root, b, ROW_BANNER, 0, b.size.w);
   return h;
 }
 
 void ui_destroy(UiHandle *h) {
-  text_layer_destroy(h->l_name);
+  text_layer_destroy(h->l_clock);
+  layer_destroy(h->l_sep);
+  layer_destroy(h->l_icon);
   text_layer_destroy(h->l_pct);
   layer_destroy(h->l_bar);
   text_layer_destroy(h->l_used);
@@ -119,14 +159,26 @@ void ui_destroy(UiHandle *h) {
   free(h);
 }
 
+static char buf_clock[24];
 static char buf_pct[8];
 static char buf_used[24];
 static char buf_reset[24];
 static char buf_burn[24];
 
-void ui_render(UiHandle *h, const UsageModel *m) {
-  text_layer_set_text(h->l_name, m->display_name[0] ? m->display_name : "tokenwatch");
+void ui_update_clock(UiHandle *h, struct tm *t) {
+  char timepart[8];
+  char datepart[10];
+  if (clock_is_24h_style()) {
+    strftime(timepart, sizeof(timepart), "%H:%M", t);
+  } else {
+    strftime(timepart, sizeof(timepart), "%l:%M%p", t);
+  }
+  strftime(datepart, sizeof(datepart), "%b %e", t);
+  snprintf(buf_clock, sizeof(buf_clock), "%s  %s", timepart, datepart);
+  text_layer_set_text(h->l_clock, buf_clock);
+}
 
+void ui_render(UiHandle *h, const UsageModel *m) {
   if (m->alert_level == ALERT_LEVEL_DISCONNECTED) {
     text_layer_set_text(h->l_pct, "--");
     text_layer_set_text(h->l_used, "no signal");
@@ -179,7 +231,6 @@ void ui_render(UiHandle *h, const UsageModel *m) {
   text_layer_set_text_color(h->l_pct, pct_color(m->pct));
 #endif
 
-  // Sync bar state and repaint. Hide fill (255) in disconnected/idle states.
   if (m->alert_level == ALERT_LEVEL_DISCONNECTED ||
       (m->reset_in_sec == 0 && m->tokens_used == 0)) {
     s_bar_pct = 255;
@@ -187,6 +238,7 @@ void ui_render(UiHandle *h, const UsageModel *m) {
     s_bar_pct = m->pct;
   }
   layer_mark_dirty(h->l_bar);
+  layer_mark_dirty(h->l_icon);  // icon color follows pct_color too
 
   text_layer_set_text(h->l_banner, m->banner);
 }

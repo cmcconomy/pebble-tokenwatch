@@ -8,6 +8,10 @@ static UiHandle   *s_ui;
 static UsageModel  s_model;
 static uint8_t     s_last_alert = ALERT_LEVEL_OK;
 
+static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  if (s_ui) ui_update_clock(s_ui, tick_time);
+}
+
 // AppGlance: the launcher quick-info slot. Published on every snapshot
 // whose alert_level is not disconnected. Persists in the launcher after
 // the app exits, until expiration_time or the next refresh.
@@ -15,7 +19,11 @@ static char s_glance_subtitle[64];
 
 static void glance_reload_callback(AppGlanceReloadSession *session,
                                    size_t limit, void *context) {
-  if (limit < 1) return;
+  APP_LOG(APP_LOG_LEVEL_INFO, "glance callback fired (limit=%zu)", limit);
+  if (limit < 1) {
+    APP_LOG(APP_LOG_LEVEL_WARNING, "glance limit < 1, skipping");
+    return;
+  }
   const UsageModel *m = (const UsageModel *)context;
 
   if (m->reset_in_sec == 0 && m->tokens_used == 0) {
@@ -28,29 +36,41 @@ static void glance_reload_callback(AppGlanceReloadSession *session,
     long mm = (m->reset_in_sec / 60) % 60;
     if (h > 0) {
       snprintf(s_glance_subtitle, sizeof(s_glance_subtitle),
-               "%u%% • %ldh%02ldm left", (unsigned)m->pct, h, mm);
+               "%u%% - %ldh%02ldm left", (unsigned)m->pct, h, mm);
     } else {
       snprintf(s_glance_subtitle, sizeof(s_glance_subtitle),
-               "%u%% • %ldm left", (unsigned)m->pct, mm);
+               "%u%% - %ldm left", (unsigned)m->pct, mm);
     }
   }
 
   time_t now = time(NULL);
   time_t expires = (m->reset_in_sec > 0) ? (now + m->reset_in_sec) : (now + 3600);
 
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "glance subtitle='%s' now=%ld expires=%ld delta=%ld",
+          s_glance_subtitle, (long)now, (long)expires, (long)(expires - now));
+
   const AppGlanceSlice slice = {
     .layout = {
+      .icon = APP_GLANCE_SLICE_DEFAULT_ICON,
       .subtitle_template_string = s_glance_subtitle,
-      // icon left at 0 = default app icon
     },
     .expiration_time = expires,
   };
-  app_glance_add_slice(session, slice);
+  const AppGlanceResult r = app_glance_add_slice(session, slice);
+  APP_LOG(APP_LOG_LEVEL_INFO, "app_glance_add_slice returned %d", (int)r);
 }
 
 static void publish_glance(void) {
-  if (!s_model.has_data) return;
-  if (s_model.alert_level == ALERT_LEVEL_DISCONNECTED) return;
+  if (!s_model.has_data) {
+    APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: !has_data, skipping");
+    return;
+  }
+  if (s_model.alert_level == ALERT_LEVEL_DISCONNECTED) {
+    APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: disconnected, skipping");
+    return;
+  }
+  APP_LOG(APP_LOG_LEVEL_INFO, "publish_glance: invoking app_glance_reload");
   app_glance_reload(glance_reload_callback, &s_model);
 }
 
@@ -93,10 +113,16 @@ static void window_load(Window *w) {
   s_ui = ui_create(w);
   model_init(&s_model);
   ui_render(s_ui, &s_model);
+  // Prime the clock header immediately, then refresh every minute.
+  time_t now = time(NULL);
+  ui_update_clock(s_ui, localtime(&now));
+  tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
 }
 
 static void window_unload(Window *w) {
+  tick_timer_service_unsubscribe();
   ui_destroy(s_ui);
+  s_ui = NULL;
 }
 
 static void init(void) {
