@@ -33,8 +33,11 @@ struct UiHandle {
 static uint32_t s_burn_ymax = 0;  // 0 = autoscale (use history max)
 static uint32_t s_cum_ymax  = 0;  // 0 = autoscale; otherwise fixed at tokens_limit
 
-// History ring buffer. 60 points × 8 bytes = 480 B. Lives in BSS, not heap.
-#define HISTORY_CAP 60
+// History ring buffer. Each point is one 1px column in the bar graph;
+// 240 points covers a 2-hour window at the default 30s poll cadence and
+// fills every screen we target (max graph_w ≈ 210px on gabbro).
+// 240 × 8 bytes = 1920 B. Lives in BSS, not heap.
+#define HISTORY_CAP 240
 typedef struct {
   uint32_t burn_rate;
   uint32_t tokens_used;
@@ -105,59 +108,56 @@ static void draw_dotted_hline(GContext *ctx, int x0, int x1, int y) {
   }
 }
 
-// `fixed_ymax`: if > 0, use as the y-axis upper bound and draw a dotted line at it.
-// Otherwise autoscale from history min/max.
-// Baseline (min) is always 0 when fixed_ymax is set (cumulative is from-zero).
-static void draw_sparkline(GContext *ctx, GRect b, HistoryGetter getter,
-                           uint32_t fixed_ymax) {
+// Vertical bar graph. Newest point is on the right.
+// `fixed_ymax`: if > 0, anchor y-axis at [0, fixed_ymax] and draw a dotted
+// reference line at the top; otherwise autoscale from 0 to history peak.
+static void draw_bars(GContext *ctx, GRect b, HistoryGetter getter,
+                      uint32_t fixed_ymax) {
   graphics_context_set_stroke_color(ctx, GColorWhite);
-  // Bottom axis line so empty graphs still have structure.
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  // Bottom baseline so empty graphs still have structure.
   graphics_draw_line(ctx, GPoint(0, b.size.h - 1), GPoint(b.size.w - 1, b.size.h - 1));
 
-  uint32_t mn, mx;
+  uint32_t mx;
   if (fixed_ymax > 0) {
-    mn = 0;
     mx = fixed_ymax;
-    // Dotted reference line at the top showing the limit.
-    draw_dotted_hline(ctx, 0, b.size.w - 1, 0);
+    draw_dotted_hline(ctx, 0, b.size.w - 1, 0);  // limit line at top
   } else {
-    if (s_history_count < 2) return;
-    mn = UINT32_MAX;
+    if (s_history_count < 1) return;
     mx = 0;
     for (int i = 0; i < s_history_count; i++) {
       uint32_t v = getter(history_at(i));
-      if (v < mn) mn = v;
       if (v > mx) mx = v;
     }
-    if (mx == mn) {
-      int y = b.size.h / 2;
-      graphics_draw_line(ctx, GPoint(0, y), GPoint(b.size.w - 1, y));
-      return;
-    }
+    if (mx == 0) return;
   }
 
-  if (s_history_count < 2) return;
+  if (s_history_count < 1) return;
 
-  int prev_x = 0, prev_y = 0;
-  for (int i = 0; i < s_history_count; i++) {
+  // Each bar is exactly 1px wide. Newest sample sits at the right edge;
+  // each new sample pushes the previous bars one column left. Bars that
+  // exceed graph_w columns fall off the left.
+  int chart_h = b.size.h - 1;  // leave the baseline row visible
+  int visible = (s_history_count > b.size.w) ? b.size.w : s_history_count;
+  int start = s_history_count - visible;  // first index we'll plot
+
+  for (int i = start; i < s_history_count; i++) {
     uint32_t v = getter(history_at(i));
     if (v > mx) v = mx;
-    if (v < mn) v = mn;
-    int x = i * (b.size.w - 1) / (s_history_count - 1);
-    int y = (b.size.h - 1)
-          - (int)((uint64_t)(v - mn) * (b.size.h - 1) / (mx - mn));
-    if (i > 0) graphics_draw_line(ctx, GPoint(prev_x, prev_y), GPoint(x, y));
-    prev_x = x;
-    prev_y = y;
+    int bar_h = (int)((uint64_t)v * chart_h / mx);
+    if (bar_h < 1 && v > 0) bar_h = 1;
+    int x = b.size.w - (s_history_count - i);  // newest → b.size.w - 1
+    int y_top = chart_h - bar_h;
+    graphics_fill_rect(ctx, GRect(x, y_top, 1, bar_h), 0, GCornerNone);
   }
 }
 
 static void burn_graph_update_proc(Layer *layer, GContext *ctx) {
-  draw_sparkline(ctx, layer_get_bounds(layer), get_burn, s_burn_ymax);
+  draw_bars(ctx, layer_get_bounds(layer), get_burn, s_burn_ymax);
 }
 
 static void cumulative_graph_update_proc(Layer *layer, GContext *ctx) {
-  draw_sparkline(ctx, layer_get_bounds(layer), get_cum, s_cum_ymax);
+  draw_bars(ctx, layer_get_bounds(layer), get_cum, s_cum_ymax);
 }
 
 // 1px horizontal separator line.
@@ -255,63 +255,55 @@ UiHandle *ui_create(Window *window) {
 
   // Below-the-fold layout in graphs view:
   //   [label][ymax value][----- graph -----]
-  // The rotated label reads bottom→top, so "below" in label frame =
-  // "to the right" in screen frame. Y-max readout is therefore placed
-  // immediately right of the label, vertically centered in the graph row.
+  // Top row: TOTAL (cumulative). Bottom row: NOW (burn rate).
   int graphs_top = b.origin.y + pct_of(b.size.h, 50);
   int graphs_bot = b.origin.y + pct_of(b.size.h, 85);
   int graphs_h   = graphs_bot - graphs_top;
   int graph_h    = (graphs_h - 4) / 2;
   const int LEFT_PAD = 2;
-  const int LABEL_W  = 14;
+  const int LABEL_W  = 16;
   const int YMAX_W   = 32;
   int label_x = b.origin.x + LEFT_PAD;
   int ymax_x  = label_x + LABEL_W;
   int graph_x = ymax_x + YMAX_W + 2;
   int graph_w = b.size.w - graph_x - 4;
+  int top_y    = graphs_top;
+  int bottom_y = graphs_top + graph_h + 4;
 
-  h->l_burn_graph = layer_create(GRect(graph_x, graphs_top, graph_w, graph_h));
-  layer_set_update_proc(h->l_burn_graph, burn_graph_update_proc);
-  layer_add_child(root, h->l_burn_graph);
-
-  int cum_y = graphs_top + graph_h + 4;
-  h->l_cumulative_graph = layer_create(GRect(graph_x, cum_y, graph_w, graph_h));
+  // TOTAL graph on top.
+  h->l_cumulative_graph = layer_create(GRect(graph_x, top_y, graph_w, graph_h));
   layer_set_update_proc(h->l_cumulative_graph, cumulative_graph_update_proc);
   layer_add_child(root, h->l_cumulative_graph);
 
-  // Rotated "NOW" / "TOTAL" PNGs.
+  // NOW graph on bottom.
+  h->l_burn_graph = layer_create(GRect(graph_x, bottom_y, graph_w, graph_h));
+  layer_set_update_proc(h->l_burn_graph, burn_graph_update_proc);
+  layer_add_child(root, h->l_burn_graph);
+
+  // Rotated PNG labels.
   h->bmp_now   = gbitmap_create_with_resource(RESOURCE_ID_LABEL_NOW);
   h->bmp_total = gbitmap_create_with_resource(RESOURCE_ID_LABEL_TOTAL);
 
-  h->l_burn_label = bitmap_layer_create(
-      GRect(label_x, graphs_top, LABEL_W, graph_h));
-  bitmap_layer_set_background_color(h->l_burn_label, GColorClear);
-  bitmap_layer_set_compositing_mode(h->l_burn_label, GCompOpSet);
-  bitmap_layer_set_alignment(h->l_burn_label, GAlignCenter);
-  bitmap_layer_set_bitmap(h->l_burn_label, h->bmp_now);
-  layer_add_child(root, bitmap_layer_get_layer(h->l_burn_label));
-
   h->l_cum_label = bitmap_layer_create(
-      GRect(label_x, cum_y, LABEL_W, graph_h));
+      GRect(label_x, top_y, LABEL_W, graph_h));
   bitmap_layer_set_background_color(h->l_cum_label, GColorClear);
   bitmap_layer_set_compositing_mode(h->l_cum_label, GCompOpSet);
   bitmap_layer_set_alignment(h->l_cum_label, GAlignCenter);
   bitmap_layer_set_bitmap(h->l_cum_label, h->bmp_total);
   layer_add_child(root, bitmap_layer_get_layer(h->l_cum_label));
 
-  // Y-max readouts: positioned right of the rotated label, vertically
-  // centered in the graph row. Gothic 14 fits ~5 chars in 32px so '421k'
-  // and '2.0M' display without truncation.
-  int ymax_h = 16;
-  int burn_ymax_y = graphs_top + (graph_h - ymax_h) / 2;
-  int cum_ymax_y  = cum_y      + (graph_h - ymax_h) / 2;
+  h->l_burn_label = bitmap_layer_create(
+      GRect(label_x, bottom_y, LABEL_W, graph_h));
+  bitmap_layer_set_background_color(h->l_burn_label, GColorClear);
+  bitmap_layer_set_compositing_mode(h->l_burn_label, GCompOpSet);
+  bitmap_layer_set_alignment(h->l_burn_label, GAlignCenter);
+  bitmap_layer_set_bitmap(h->l_burn_label, h->bmp_now);
+  layer_add_child(root, bitmap_layer_get_layer(h->l_burn_label));
 
-  h->l_burn_max = text_layer_create(GRect(ymax_x, burn_ymax_y, YMAX_W, ymax_h));
-  text_layer_set_font(h->l_burn_max, fonts_get_system_font(FONT_KEY_GOTHIC_14));
-  text_layer_set_text_alignment(h->l_burn_max, GTextAlignmentLeft);
-  text_layer_set_background_color(h->l_burn_max, GColorClear);
-  text_layer_set_text_color(h->l_burn_max, GColorWhite);
-  layer_add_child(root, text_layer_get_layer(h->l_burn_max));
+  // Y-max readouts: right of the rotated label, vertically centered.
+  int ymax_h = 16;
+  int cum_ymax_y  = top_y    + (graph_h - ymax_h) / 2;
+  int burn_ymax_y = bottom_y + (graph_h - ymax_h) / 2;
 
   h->l_cum_max = text_layer_create(GRect(ymax_x, cum_ymax_y, YMAX_W, ymax_h));
   text_layer_set_font(h->l_cum_max, fonts_get_system_font(FONT_KEY_GOTHIC_14));
@@ -319,6 +311,13 @@ UiHandle *ui_create(Window *window) {
   text_layer_set_background_color(h->l_cum_max, GColorClear);
   text_layer_set_text_color(h->l_cum_max, GColorWhite);
   layer_add_child(root, text_layer_get_layer(h->l_cum_max));
+
+  h->l_burn_max = text_layer_create(GRect(ymax_x, burn_ymax_y, YMAX_W, ymax_h));
+  text_layer_set_font(h->l_burn_max, fonts_get_system_font(FONT_KEY_GOTHIC_14));
+  text_layer_set_text_alignment(h->l_burn_max, GTextAlignmentLeft);
+  text_layer_set_background_color(h->l_burn_max, GColorClear);
+  text_layer_set_text_color(h->l_burn_max, GColorWhite);
+  layer_add_child(root, text_layer_get_layer(h->l_burn_max));
 
   // Start in VIEW_TEXT — hide everything graph-view-only.
   layer_set_hidden(h->l_burn_graph, true);
