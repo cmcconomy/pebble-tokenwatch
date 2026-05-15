@@ -21,6 +21,9 @@ from .usage_probe import ProbeResult, probe_usage
 from .watcher import TranscriptObserver
 from .window import burn_rate_tokens_per_min, completed_window_totals, current_window
 
+# UsageStore is imported lazily inside __init__ to avoid a circular import
+# (storage.py imports the TurnEvent type from this package).
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,10 +50,12 @@ class ClaudeCodeProvider:
         settings: ClaudeCodeSettings,
         clock: Callable[[], datetime] = _utcnow,
         probe_fn: Callable[[], ProbeResult | None] = probe_usage,
+        store: "UsageStore | None" = None,  # noqa: F821 — forward reference
     ) -> None:
         self._settings = settings
         self._clock = clock
         self._probe_fn = probe_fn
+        self._store = store
         self._events: deque[TurnEvent] = deque()
         self._user_override: int | None = None
         # threading.Lock protects mutable state from watchdog's background thread.
@@ -61,9 +66,16 @@ class ClaudeCodeProvider:
         self._probe_inflight: asyncio.Lock | None = None  # lazy: tied to running loop
 
     async def start(self) -> None:
-        for evt in scan_directory(self._settings.claude_dir):
+        events = scan_directory(self._settings.claude_dir)
+        for evt in events:
             self._events.append(evt)
         self._prune()
+        # Backfill the store with whatever the warm-start scan found.
+        if self._store is not None and events:
+            try:
+                self._store.add_turns(self.provider_id, events)
+            except Exception:
+                logger.exception("storage backfill failed")
         observer = TranscriptObserver(
             claude_dir=self._settings.claude_dir,
             on_events=self._ingest_sync,
@@ -79,7 +91,18 @@ class ClaudeCodeProvider:
     async def snapshot(self) -> UsageSnapshot:
         probe = await self._get_probe() if self._settings.enable_cli_probe else None
         with self._lock:
-            return self._build_snapshot(probe=probe)
+            snap = self._build_snapshot(probe=probe)
+        if self._store is not None:
+            try:
+                self._store.add_snapshot(
+                    snap,
+                    session_pct=probe.session_pct if probe else None,
+                    weekly_all_pct=probe.weekly_all_pct if probe else None,
+                    weekly_sonnet_pct=probe.weekly_sonnet_pct if probe else None,
+                )
+            except Exception:
+                logger.exception("storage write failed (snapshot)")
+        return snap
 
     async def apply_override(self, override: OverrideRequest) -> None:
         with self._lock:
@@ -92,6 +115,11 @@ class ClaudeCodeProvider:
             for evt in events:
                 self._events.append(evt)
             self._prune()
+        if self._store is not None:
+            try:
+                self._store.add_turns(self.provider_id, events)
+            except Exception:
+                logger.exception("storage write failed (turns)")
 
     def _prune(self) -> None:
         cutoff = self._clock() - self._settings.retention

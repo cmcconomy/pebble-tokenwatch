@@ -131,6 +131,43 @@ async def test_probe_disabled_uses_inferred(claude_dir: Path):
 
 
 @pytest.mark.asyncio
+async def test_provider_persists_turns_and_snapshot_to_store(claude_dir: Path, tmp_path: Path):
+    """End-to-end: provider with a real UsageStore persists both turns
+    (from warm-start scan) and a snapshot (from snapshot() call)."""
+    from tokenwatch.storage import UsageStore
+    store = UsageStore(tmp_path / "test.db")
+    try:
+        settings = ClaudeCodeSettings(claude_dir=claude_dir, enable_cli_probe=True)
+        now = datetime(2026, 5, 14, 14, 30, tzinfo=timezone.utc)
+        provider = ClaudeCodeProvider(
+            settings=settings,
+            clock=lambda: now,
+            probe_fn=_fake_probe(20),
+            store=store,
+        )
+        await provider.start()
+        try:
+            snap = await provider.snapshot()
+        finally:
+            await provider.stop()
+
+        # Warm-start scanned the fixture (3 turns) → all in the store.
+        turns = store.query_turns()
+        assert len(turns) == 3
+        assert all(t["provider_id"] == "claude-code" for t in turns)
+        # Snapshot got persisted with probe pcts populated.
+        snaps = store.query_snapshots()
+        assert len(snaps) == 1
+        row = snaps[0]
+        assert row["limit_source"] == "cli_probe"
+        assert row["session_pct"] == 20
+        assert row["weekly_all_pct"] == 6
+        assert row["tokens_used"] == snap.tokens_used
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
 async def test_probe_result_is_cached(claude_dir: Path):
     """Two consecutive snapshots within the TTL should only invoke probe once."""
     settings = ClaudeCodeSettings(

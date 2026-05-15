@@ -38,9 +38,18 @@ class ProvidersConfig(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class StorageConfig(BaseModel):
+    """Persistence backend for turns + snapshots."""
+    enabled: bool = True
+    db_path: Path = Field(
+        default_factory=lambda: Path.home() / ".local" / "share" / "tokenwatch" / "usage.db"
+    )
+
+
 class Config(BaseSettings):
     server: ServerConfig = Field(default_factory=ServerConfig)
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
 
     model_config = SettingsConfigDict(
         env_prefix="TOKENWATCH_",

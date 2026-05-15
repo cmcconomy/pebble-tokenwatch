@@ -8,6 +8,7 @@ from tokenwatch.config import (
     Config,
     ProvidersConfig,
     ServerConfig,
+    StorageConfig,
 )
 from tokenwatch.server import build_app
 
@@ -23,6 +24,7 @@ def _config_for(claude_dir: Path, token: str = "test-token") -> Config:
                 enable_cli_probe=False,
             )
         ),
+        storage=StorageConfig(enabled=False),
     )
 
 

@@ -202,6 +202,41 @@ The daemon exposes:
 
 `UsageSnapshot` is the wire shape — see `daemon/src/tokenwatch/models.py`.
 
+### Historical data / analytics
+
+The daemon persists everything it sees to a SQLite database at
+`~/.local/share/tokenwatch/usage.db` (override via `[storage] db_path`
+in config). Two tables:
+
+| Table | Row granularity | Columns |
+| --- | --- | --- |
+| `turns` | One per assistant turn ingested from a transcript | `provider_id`, `session_id`, `timestamp_ms`, `model`, `total_tokens` |
+| `snapshots` | One per `/usage` poll the daemon serves | `captured_at_ms`, `provider_id`, `window_start_ms`, `window_end_ms`, `tokens_used`, `tokens_limit`, `limit_source`, `burn_rate_tokens_per_min`, `session_pct`, `weekly_all_pct`, `weekly_sonnet_pct` |
+
+Query directly with DuckDB (most ergonomic for analytics), `sqlite3`, or
+any other tool that reads SQLite:
+
+```bash
+duckdb ~/.local/share/tokenwatch/usage.db
+> -- Hourly token usage by model, last 7 days
+> SELECT date_trunc('hour', make_timestamp(timestamp_ms * 1000)) AS hour,
+>        model,
+>        SUM(total_tokens)                                       AS tokens
+> FROM turns
+> WHERE timestamp_ms > (epoch_ms(current_timestamp) - 7*24*3600*1000)
+> GROUP BY hour, model
+> ORDER BY hour DESC;
+
+> -- Live probe pct vs inferred pct over the last day
+> SELECT make_timestamp(captured_at_ms * 1000) AS t, session_pct, limit_source
+> FROM snapshots
+> WHERE captured_at_ms > (epoch_ms(current_timestamp) - 24*3600*1000)
+> ORDER BY t;
+```
+
+Disable persistence by setting `[storage] enabled = false` in
+`~/.config/tokenwatch/config.toml`.
+
 ### Pebble app
 
 ```bash
