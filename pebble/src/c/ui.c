@@ -128,7 +128,9 @@ void ui_render(UiHandle *h, const UsageModel *m) {
     text_layer_set_text(h->l_reset, buf_reset);
 
     const char *arrow = (m->trend > 0) ? "^" : (m->trend < 0) ? "v" : "-";
-    snprintf(buf_burn, sizeof(buf_burn), "%lu t/min %s", (unsigned long)m->burn_rate, arrow);
+    char rate_s[8];
+    format_tokens(rate_s, sizeof(rate_s), m->burn_rate);
+    snprintf(buf_burn, sizeof(buf_burn), "%s t/min %s", rate_s, arrow);
     text_layer_set_text(h->l_burn, buf_burn);
   }
 
